@@ -1,0 +1,378 @@
+{
+  "args": {
+    "snr": 15.0,
+    "packets": 3,
+    "attacks": [
+      "none",
+      "jamming",
+      "bit_flooding",
+      "replay",
+      "pilot_spoofing",
+      "fading",
+      "eavesdrop_null",
+      "interleave",
+      "bit_insertion",
+      "bit_deletion",
+      "targeted_flip"
+    ],
+    "ciphers": [
+      "cifrar",
+      "cifrar_r",
+      "cifrar_r_arq"
+    ],
+    "cipher_seed": 42,
+    "quant_bits": 8,
+    "fec": "repetition",
+    "fec_n": 5,
+    "max_rounds": 6,
+    "erase_factor": 3.0,
+    "attack_power": 10.0,
+    "flood_ratio": 0.3,
+    "flood_value": 5.0,
+    "replay_delay": 1,
+    "spoof_gain": 2.0,
+    "fading_type": "rayleigh",
+    "rician_k": 1.0,
+    "null_ratio": 0.3,
+    "interleave_seed": 0,
+    "burst_len": 256,
+    "burst_rate": 2.0,
+    "delete_rate": 1.0,
+    "flip_rate": 1.0,
+    "flip_run": 5,
+    "seed": 0,
+    "save": "results/compare_ciphers_15dB.md"
+  },
+  "results": [
+    {
+      "attack": "none",
+      "cipher": "cifrar",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 1305.24,
+      "sec_per_image": 4.175560553868611
+    },
+    {
+      "attack": "none",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.2121290365854899
+    },
+    {
+      "attack": "none",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6580.87,
+      "sec_per_image": 0.22641436258951822
+    },
+    {
+      "attack": "jamming",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 4.265297253926595
+    },
+    {
+      "attack": "jamming",
+      "cipher": "cifrar_r",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 2.1832850774129233
+    },
+    {
+      "attack": "jamming",
+      "cipher": "cifrar_r_arq",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 25.5,
+      "sec_per_image": 0.009091059366861979
+    },
+    {
+      "attack": "bit_flooding",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 4.166747649510701
+    },
+    {
+      "attack": "bit_flooding",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": -16.374667286769345,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.2649189631144206
+    },
+    {
+      "attack": "bit_flooding",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 1.0,
+      "nmse_db": -40.66512573642336,
+      "ksym": 23293.45333333333,
+      "sec_per_image": 0.960059404373169
+    },
+    {
+      "attack": "replay",
+      "cipher": "cifrar",
+      "accepted": 0.3333333333333333,
+      "exact": 0.3333333333333333,
+      "important": 0.3333333333333333,
+      "nmse_db": -1.7612747525741814,
+      "ksym": 1305.24,
+      "sec_per_image": 4.1311086018880205
+    },
+    {
+      "attack": "replay",
+      "cipher": "cifrar_r",
+      "accepted": 0.3333333333333333,
+      "exact": 0.3333333333333333,
+      "important": 0.3333333333333333,
+      "nmse_db": -1.7612747525741814,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.751513401667277
+    },
+    {
+      "attack": "replay",
+      "cipher": "cifrar_r_arq",
+      "accepted": 0.3333333333333333,
+      "exact": 0.0,
+      "important": 0.3333333333333333,
+      "nmse_db": -1.7106379182402873,
+      "ksym": 7813.48,
+      "sec_per_image": 0.875096321105957
+    },
+    {
+      "attack": "pilot_spoofing",
+      "cipher": "cifrar",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 1305.24,
+      "sec_per_image": 4.114824056625366
+    },
+    {
+      "attack": "pilot_spoofing",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.1859419345855713
+    },
+    {
+      "attack": "pilot_spoofing",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6575.54,
+      "sec_per_image": 0.19828399022420248
+    },
+    {
+      "attack": "fading",
+      "cipher": "cifrar",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 1305.24,
+      "sec_per_image": 4.252288579940796
+    },
+    {
+      "attack": "fading",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.36386267344156903
+    },
+    {
+      "attack": "fading",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6578.79,
+      "sec_per_image": 0.3575553099314372
+    },
+    {
+      "attack": "eavesdrop_null",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 4.4091354211171465
+    },
+    {
+      "attack": "eavesdrop_null",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": -15.961777077499228,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.24873526891072592
+    },
+    {
+      "attack": "eavesdrop_null",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 1.0,
+      "nmse_db": -39.70238528131641,
+      "ksym": 23288.06666666667,
+      "sec_per_image": 0.901327927907308
+    },
+    {
+      "attack": "interleave",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 4.310821294784546
+    },
+    {
+      "attack": "interleave",
+      "cipher": "cifrar_r",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 2.027551015218099
+    },
+    {
+      "attack": "interleave",
+      "cipher": "cifrar_r_arq",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 25.5,
+      "sec_per_image": 0.008644660313924154
+    },
+    {
+      "attack": "bit_insertion",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 2.6106979846954346
+    },
+    {
+      "attack": "bit_insertion",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": -17.948258394543924,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.6073640187581381
+    },
+    {
+      "attack": "bit_insertion",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 1.0,
+      "nmse_db": -35.727147725169175,
+      "ksym": 15474.496666666666,
+      "sec_per_image": 1.4123937288920085
+    },
+    {
+      "attack": "bit_deletion",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 2.6567347049713135
+    },
+    {
+      "attack": "bit_deletion",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.2157925764719645
+    },
+    {
+      "attack": "bit_deletion",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 1.0,
+      "important": 1.0,
+      "nmse_db": -Infinity,
+      "ksym": 6581.823333333333,
+      "sec_per_image": 0.2060969670613607
+    },
+    {
+      "attack": "targeted_flip",
+      "cipher": "cifrar",
+      "accepted": 0.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": 0.0,
+      "ksym": 1305.24,
+      "sec_per_image": 4.123766660690308
+    },
+    {
+      "attack": "targeted_flip",
+      "cipher": "cifrar_r",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 0.0,
+      "nmse_db": -20.145139878216707,
+      "ksym": 6455.313333333333,
+      "sec_per_image": 0.19382874170939127
+    },
+    {
+      "attack": "targeted_flip",
+      "cipher": "cifrar_r_arq",
+      "accepted": 1.0,
+      "exact": 0.0,
+      "important": 1.0,
+      "nmse_db": -44.9478083151959,
+      "ksym": 21081.31666666667,
+      "sec_per_image": 0.6188143094380697
+    }
+  ]
+}

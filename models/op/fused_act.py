@@ -7,6 +7,7 @@
 # license agreement from NVIDIA CORPORATION is strictly prohibited.
 
 import os
+import warnings
 
 import torch
 from torch import nn
@@ -16,13 +17,21 @@ from torch.utils.cpp_extension import load
 from torch.cuda.amp import custom_fwd, custom_bwd
 
 module_path = os.path.dirname(__file__)
-fused = load(
-    "fused",
-    sources=[
-        os.path.join(module_path, "fused_bias_act.cpp"),
-        os.path.join(module_path, "fused_bias_act_kernel.cu"),
-    ],
-)
+# The fused CUDA kernel is built only when CUDA is available; on CPU / Apple
+# MPS (or if the build fails, e.g. no nvcc / ninja) the plain-PyTorch path in
+# fused_leaky_relu() is used instead.
+fused = None
+if torch.cuda.is_available():
+    try:
+        fused = load(
+            "fused",
+            sources=[
+                os.path.join(module_path, "fused_bias_act.cpp"),
+                os.path.join(module_path, "fused_bias_act_kernel.cu"),
+            ],
+        )
+    except Exception as e:  # noqa: BLE001 — any build failure means "use the fallback"
+        warnings.warn(f"fused_bias_act CUDA kernel not built ({e}); using the PyTorch fallback.")
 
 
 class FusedLeakyReLUFunctionBackward(Function):
@@ -111,7 +120,7 @@ class FusedLeakyReLU(nn.Module):
 
 
 def fused_leaky_relu(input, bias=None, negative_slope=0.2, scale=2 ** 0.5):
-    if input.device.type == "cpu":
+    if input.device.type != "cuda" or fused is None:
         if bias is not None:
             rest_dim = [1] * (input.ndim - bias.ndim - 1)
             return (

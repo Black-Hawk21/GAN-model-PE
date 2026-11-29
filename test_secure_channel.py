@@ -63,6 +63,7 @@ def attack_args(name):
         attack=name, attack_power=10.0, flood_ratio=0.3, flood_value=5.0,
         replay_delay=1, spoof_gain=2.0, fading_type="rayleigh", rician_k=1.0,
         null_ratio=0.3, interleave_seed=0,
+        burst_len=256, burst_rate=2.0, delete_rate=1.0, flip_rate=1.0, flip_run=5,
     )
 
 
@@ -147,6 +148,9 @@ EXPECTED = {   # at 20 dB, 4 packets, strict replay check
     "eavesdrop_null": "reject",
     "interleave":     "reject",
     "replay":         "first",    # first slot passes, stale packets rejected after
+    "bit_insertion":  "reject",   # extra symbols: wrong length, chunks misaligned
+    "bit_deletion":   "reject",
+    "targeted_flip":  "reject",
 }
 
 

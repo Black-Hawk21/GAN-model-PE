@@ -18,11 +18,19 @@ FadingAttack       – applies Rayleigh or Rician fast-fading
 EavesdropNullAttack– zeros out a random subset of latent dimensions
 InterleaveAttack   – randomly permutes latent dimensions
 
+Digital-link attacks (``link_only = True``, act on the encrypted BPSK stream):
+BitInsertionAttack – bit flooding by insertion: bursts of junk symbols
+BitDeletionAttack  – symbols removed from the stream
+TargetedFlipAttack – runs of flipped symbols long enough to beat repetition FEC
+
 Usage
 -----
     from channel_attacks import build_attack
     attack = build_attack(args)          # args comes from argparse
     attacked_latent = attack(latent)     # forward pass
+
+    # analog path (latent optimisation): link-only attacks become NoAttack
+    analog_attack = build_attack(args, for_link=False)
 """
 
 import torch
@@ -357,6 +365,138 @@ class InterleaveAttack(nn.Module):
 
 
 # ---------------------------------------------------------------------------
+# 9-11. Digital-link attacks (insertion / deletion / targeted flips)
+# ---------------------------------------------------------------------------
+# These act on the encrypted BPSK symbol stream (shape (1, N)) and may change
+# its length, so they have no meaning for the analog latent: build_attack
+# returns NoAttack for them when for_link=False.  Event counts are
+# Poisson(rate × N / 10 000), so short handshake / ACK frames are hit
+# proportionally to their length.
+
+def _seeded_rng() -> np.random.Generator:
+    """numpy RNG seeded from torch's, so torch.manual_seed() makes runs repeatable."""
+    return np.random.default_rng(int(torch.randint(0, 2**31 - 1, (1,))))
+
+
+def _poisson_count(rng: np.random.Generator, rate: float, n: int) -> int:
+    return int(rng.poisson(rate * n / 10_000))
+
+
+class BitInsertionAttack(nn.Module):
+    """
+    Bit Flooding by Insertion.
+
+    The adversary injects bursts of spurious ±1 symbols (same power as the
+    legitimate signal, so they cannot be told apart by amplitude) into the
+    digital stream.  The receiver's chunk boundaries shift — this is what
+    breaks the original Cifrar.
+
+    Parameters
+    ----------
+    burst_len : int
+        Junk symbols per burst.
+    burst_rate : float
+        Bursts per 10 000 symbols.
+    """
+    link_only = True
+
+    def __init__(self, burst_len: int = 256, burst_rate: float = 2.0):
+        super().__init__()
+        if burst_len < 1 or burst_rate < 0:
+            raise ValueError("burst_len must be >= 1 and burst_rate >= 0.")
+        self.burst_len = burst_len
+        self.burst_rate = burst_rate
+        self._rng = _seeded_rng()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        flat = x.reshape(-1)
+        n = _poisson_count(self._rng, self.burst_rate, flat.numel())
+        if n == 0:
+            return x
+        positions = np.sort(self._rng.integers(0, flat.numel() + 1, size=n))
+        pieces, prev = [], 0
+        for p in positions:
+            junk = torch.from_numpy(self._rng.choice([-1.0, 1.0], size=self.burst_len))
+            pieces += [flat[prev:p], junk.to(flat.dtype).to(flat.device)]
+            prev = int(p)
+        pieces.append(flat[prev:])
+        return torch.cat(pieces).unsqueeze(0)
+
+    def __repr__(self) -> str:
+        return f"BitInsertionAttack(burst_len={self.burst_len}, burst_rate={self.burst_rate})"
+
+
+class BitDeletionAttack(nn.Module):
+    """
+    Bit Deletion.
+
+    Symbols are removed from the digital stream at random positions, which
+    desynchronises the receiver in the opposite direction to insertion.
+
+    Parameters
+    ----------
+    delete_rate : float
+        Deleted symbols per 10 000 symbols.
+    """
+    link_only = True
+
+    def __init__(self, delete_rate: float = 1.0):
+        super().__init__()
+        if delete_rate < 0:
+            raise ValueError("delete_rate must be non-negative.")
+        self.delete_rate = delete_rate
+        self._rng = _seeded_rng()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        flat = x.reshape(-1)
+        n = min(_poisson_count(self._rng, self.delete_rate, flat.numel()), flat.numel())
+        if n == 0:
+            return x
+        keep = torch.ones(flat.numel(), dtype=torch.bool, device=flat.device)
+        keep[torch.from_numpy(self._rng.choice(flat.numel(), size=n, replace=False))] = False
+        return flat[keep].unsqueeze(0)
+
+    def __repr__(self) -> str:
+        return f"BitDeletionAttack(delete_rate={self.delete_rate})"
+
+
+class TargetedFlipAttack(nn.Module):
+    """
+    Targeted Bit Manipulation.
+
+    Flips the sign of runs of ``flip_run`` consecutive symbols.  With
+    ``flip_run`` equal to the repetition factor, each run flips one coded
+    bit past the FEC — the integrity check must catch it.
+
+    Parameters
+    ----------
+    flip_rate : float
+        Runs per 10 000 symbols.
+    flip_run : int
+        Symbols per run.
+    """
+    link_only = True
+
+    def __init__(self, flip_rate: float = 1.0, flip_run: int = 5):
+        super().__init__()
+        if flip_rate < 0 or flip_run < 1:
+            raise ValueError("flip_rate must be >= 0 and flip_run >= 1.")
+        self.flip_rate = flip_rate
+        self.flip_run = flip_run
+        self._rng = _seeded_rng()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = x.reshape(-1).clone()
+        n = _poisson_count(self._rng, self.flip_rate, out.numel())
+        for s in self._rng.integers(0, max(out.numel() - self.flip_run, 1), size=n):
+            out[int(s):int(s) + self.flip_run] *= -1
+        return out.reshape(x.shape)
+
+    def __repr__(self) -> str:
+        return f"TargetedFlipAttack(flip_rate={self.flip_rate}, flip_run={self.flip_run})"
+
+
+# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -369,10 +509,13 @@ ATTACK_REGISTRY = {
     "fading":         FadingAttack,
     "eavesdrop_null": EavesdropNullAttack,
     "interleave":     InterleaveAttack,
+    "bit_insertion":  BitInsertionAttack,
+    "bit_deletion":   BitDeletionAttack,
+    "targeted_flip":  TargetedFlipAttack,
 }
 
 
-def build_attack(args) -> nn.Module:
+def build_attack(args, for_link: bool = True) -> nn.Module:
     """
     Instantiate the requested channel attack from parsed CLI arguments.
 
@@ -382,6 +525,9 @@ def build_attack(args) -> nn.Module:
         Must have an ``attack`` attribute that matches one of the keys in
         ATTACK_REGISTRY.  Additional attack-specific attributes are read
         as needed (e.g. args.attack_power, args.flood_ratio, ...).
+    for_link : bool
+        False for the analog latent path: digital-link attacks
+        (``link_only``) then return NoAttack.
 
     Returns
     -------
@@ -397,6 +543,9 @@ def build_attack(args) -> nn.Module:
         )
 
     if attack_name == "none":
+        return NoAttack()
+
+    if not for_link and getattr(ATTACK_REGISTRY[attack_name], "link_only", False):
         return NoAttack()
 
     if attack_name == "jamming":
@@ -425,6 +574,15 @@ def build_attack(args) -> nn.Module:
 
     if attack_name == "interleave":
         return InterleaveAttack(interleave_seed=args.interleave_seed)
+
+    if attack_name == "bit_insertion":
+        return BitInsertionAttack(burst_len=args.burst_len, burst_rate=args.burst_rate)
+
+    if attack_name == "bit_deletion":
+        return BitDeletionAttack(delete_rate=args.delete_rate)
+
+    if attack_name == "targeted_flip":
+        return TargetedFlipAttack(flip_rate=args.flip_rate, flip_run=args.flip_run)
 
     # Should never reach here due to registry check above
     raise RuntimeError(f"Unhandled attack: {attack_name}")

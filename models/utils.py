@@ -453,7 +453,10 @@ class PositionEmbedding(nn.Module):
 
     def forward(self, x):
         out = [x]
-        for freq in self.freq_bands:
+        # Python floats, not a CPU tensor: on Apple MPS, cpu_scalar * mps_tensor
+        # gives wrong values (the frequencies are powers of two, so CPU / CUDA
+        # results are unchanged)
+        for freq in self.freq_bands.tolist():
             for func in self.funcs:
                 out += [func(freq*x)]
         out = torch.cat(out, 1)

@@ -1,5 +1,7 @@
 import os
 import sys
+# Apple-silicon GPU: run ops MPS lacks on the CPU instead of failing
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 from torch.utils.data import DataLoader
 # setting path
 import shutil
@@ -16,6 +18,7 @@ from torchvision import transforms
 from models import make_model, DualBranchDiscriminator
 from channel_attacks import build_attack, ATTACK_REGISTRY
 from secure_channel import SecureLatentLink, REPLAY_MODES, TAMPER_POLICIES
+from secure_channel_r import CifrarRLatentLink, FEC_TYPES
 from criteria.lpips import lpips
 from collections import OrderedDict
 from torch import nn
@@ -208,9 +211,17 @@ def optimize_latent(args, g_ema, target_img_tensor, batch_size, attack):
     return latent_path, noises
 
 
-if __name__ == '__main__':
-    device = 'cuda'
+def pick_device(name):
+    if name != "auto":
+        return name
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
 
+
+if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     def parse_boolean(x): return not x in ["False", "false", "0"]
     parser.add_argument('--ckpt', type=str, default='pretrained/CelebAMask-HQ-512x512.pt')
@@ -295,6 +306,27 @@ if __name__ == '__main__':
         help='[interleave] RNG seed for the permutation. '
              'Use -1 for a fresh random permutation each forward pass.'
     )
+    # -- Digital-link attacks (only act on the encrypted bit stream) --
+    parser.add_argument(
+        '--burst_len', type=int, default=256,
+        help='[bit_insertion] Junk symbols per inserted burst.'
+    )
+    parser.add_argument(
+        '--burst_rate', type=float, default=2.0,
+        help='[bit_insertion] Bursts per 10 000 transmitted symbols.'
+    )
+    parser.add_argument(
+        '--delete_rate', type=float, default=1.0,
+        help='[bit_deletion] Deleted symbols per 10 000 transmitted symbols.'
+    )
+    parser.add_argument(
+        '--flip_rate', type=float, default=1.0,
+        help='[targeted_flip] Flipped runs per 10 000 transmitted symbols.'
+    )
+    parser.add_argument(
+        '--flip_run', type=int, default=5,
+        help='[targeted_flip] Symbols per flipped run (= FEC repetition beats it).'
+    )
 
     # ------------------------------------------------------------------ #
     # Secure transmission (Cifrar) arguments                               #
@@ -322,15 +354,49 @@ if __name__ == '__main__':
         help='[encrypt] Sequence-number freshness check. strict: seq must match '
              'the receiver slot. monotonic: seq must increase. off: none.'
     )
+    # -- Cifrar-R (flood-resistant Cifrar) --
+    parser.add_argument(
+        '--cipher', type=str, default='cifrar',
+        choices=['cifrar', 'cifrar_r', 'cifrar_r_arq'],
+        help='[encrypt] cifrar: original Cifrar (Enc3). cifrar_r: flood-resistant '
+             'Cifrar-R. cifrar_r_arq: Cifrar-R + handshake / importance-aware ARQ.'
+    )
+    parser.add_argument(
+        '--fec', type=str, default='repetition', choices=list(FEC_TYPES),
+        help='[cifrar_r*] Forward error correction under the cipher.'
+    )
+    parser.add_argument(
+        '--fec_n', type=int, default=5,
+        help='[cifrar_r*] Repetition factor (odd, >= 3).'
+    )
+    parser.add_argument(
+        '--max_rounds', type=int, default=6,
+        help='[cifrar_r_arq] Retry cap before the link is reported down.'
+    )
+    parser.add_argument(
+        '--erase_factor', type=float, default=3.0,
+        help='[cifrar_r*] Symbols stronger than this x the median amplitude, or '
+             'exactly zero, are treated as erasures. 0 disables.'
+    )
+    parser.add_argument(
+        '--keep_unverified', type=parse_boolean, default=True,
+        help='[cifrar_r*] Use in-sync chunks that failed the MAC as a flagged best '
+             'guess (true) or erase them (false).'
+    )
+    parser.add_argument(
+        '--device', type=str, default='auto',
+        help="cuda, mps, cpu, or auto (first available)."
+    )
+    parser.add_argument('--num_workers', type=int, default=2)
     # seed
     torch.manual_seed(42)
     random.seed(42)
     np.random.seed(42)
 
     args = parser.parse_args()
-    
-    
-    run_name = args.attack + ("_cifrar" if args.encrypt else "")
+    device = pick_device(args.device)
+
+    run_name = args.attack + (f"_{args.cipher}" if args.encrypt else "")
     args.outdir = os.path.join(args.outdir, f"{args.snr_db}dB", run_name)
     if os.path.exists(args.outdir):
         shutil.rmtree(args.outdir)
@@ -351,8 +417,8 @@ if __name__ == '__main__':
         f"results/log/{t}-{args.snr_db}db.log")
     logger.info(args)
 
-    logger.info("Loading model ...")
-    ckpt = torch.load(args.ckpt, weights_only=False)
+    logger.info(f"Loading model ... (device: {device})")
+    ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     g_ema = make_model(ckpt['args'])
     g_ema.to(device)
     g_ema.eval()
@@ -367,13 +433,15 @@ if __name__ == '__main__':
     discriminator.eval()
     # Power Normalization and AWGN channel
     p_norm = PowerNormalize(t_pow=1)
-    p_norm.cuda()
+    p_norm.to(device)
     channel = AWGN_Channel(snr_db=args.snr_db)
-    channel.cuda()
+    channel.to(device)
 
-    # Channel attack (injected after AWGN, before the GAN decoder)
-    attack = build_attack(args)
-    attack.cuda()
+    # Channel attack (injected after AWGN, before the GAN decoder).  Digital-link
+    # attacks (bit_insertion, bit_deletion, targeted_flip) do not touch the
+    # analog latent, so they are NoAttack here and only hit the secure link.
+    attack = build_attack(args, for_link=False)
+    attack.to(device)
     logger.info(f"Channel attack: {attack}")
 
     # Secure link (Cifrar). The cipher is not differentiable, so it wraps only
@@ -383,15 +451,32 @@ if __name__ == '__main__':
     # during optimisation.
     secure_link = None
     if args.encrypt:
-        secure_link = SecureLatentLink(
-            seed=args.cipher_seed,
-            quant_bits=args.quant_bits,
-            on_tamper=args.on_tamper,
-            replay_check=args.replay_check,
-        )
+        if args.cipher == 'cifrar':
+            secure_link = SecureLatentLink(
+                seed=args.cipher_seed,
+                quant_bits=args.quant_bits,
+                on_tamper=args.on_tamper,
+                replay_check=args.replay_check,
+            )
+        else:
+            secure_link = CifrarRLatentLink(
+                seed=args.cipher_seed,
+                quant_bits=args.quant_bits,
+                scheme=args.cipher,
+                fec=args.fec,
+                fec_n=args.fec_n,
+                max_rounds=args.max_rounds,
+                erase_factor=args.erase_factor,
+                keep_unverified=args.keep_unverified,
+            )
+            # the attacker also hits the reverse direction (handshake / ACKs)
+            secure_link.reverse_attack = build_attack(args).to(device)
         link_attack = build_attack(args)
-        link_attack.cuda()
+        link_attack.to(device)
         logger.info(f"Secure link: {secure_link}")
+    elif getattr(ATTACK_REGISTRY[args.attack], "link_only", False):
+        logger.info(f"'{args.attack}' acts on the encrypted bit stream only; "
+                    "add --encrypt true to apply it.")
 
     
     transform = get_transformation(args)
@@ -406,7 +491,7 @@ if __name__ == '__main__':
         transform=transform)
 
     data_loader = DataLoader(
-        test_dataset, batch_size=args.batch_size, num_workers=8, shuffle=True, drop_last=False)  # type: ignore
+        test_dataset, batch_size=args.batch_size, num_workers=args.num_workers, shuffle=True, drop_last=False)  # type: ignore
 
     iter_psnr = AverageMeter('Iter psnr')
     iter_msssim = AverageMeter('MS-SSIM')
@@ -423,7 +508,7 @@ if __name__ == '__main__':
                 # quantise -> encrypt -> BPSK -> AWGN -> attack -> decrypt
                 received, reports = secure_link(tx_latent, channel, link_attack)
                 for i, rep in enumerate(reports):
-                    logger.info(f"[cifrar] {os.path.basename(path[i])}: {rep}")
+                    logger.info(f"[{args.cipher}] {os.path.basename(path[i])}: {rep}")
             else:
                 transmitted = channel(tx_latent)
                 received   = attack(transmitted)   # apply channel attack

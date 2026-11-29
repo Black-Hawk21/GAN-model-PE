@@ -28,11 +28,17 @@ Add ``--encrypt true`` to send each image through the Cifrar secure link
 (quantise -> encrypt -> BPSK -> AWGN -> attack -> decrypt).  Extra columns
 are then written: reject_rate, tamper_rate, replay_rate, link_ber, channel_uses.
 
+``--cipher cifrar_r`` / ``cifrar_r_arq`` uses the flood-resistant Cifrar-R
+instead (see CIFRAR_R.md); its columns are reject_rate, tamper_rate,
+important_ok, chunk_loss, round_trips, link_ber, channel_uses.
+
 Run `python evaluate.py --help` for a full list of arguments.
 """
 
 import os
 import sys
+# Apple-silicon GPU: run ops MPS lacks on the CPU instead of failing
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 import math
 import argparse
 import time
@@ -58,6 +64,7 @@ from tqdm import tqdm
 from models import make_model
 from channel_attacks import build_attack, ATTACK_REGISTRY
 from secure_channel import SecureLatentLink, REPLAY_MODES, TAMPER_POLICIES
+from secure_channel_r import CifrarRLatentLink, FEC_TYPES
 from criteria.lpips import lpips as lpips_module
 
 # optional – graceful fallback
@@ -413,12 +420,18 @@ def evaluate_snr_point(
     }
     if secure_link is not None:
         link = secure_link.stats.summary()
-        for key in SECURITY_KEYS:
+        for key in security_keys(secure_link):
             metrics[key] = float(link[key])
     return metrics
 
 
 SECURITY_KEYS = ["reject_rate", "tamper_rate", "replay_rate", "link_ber", "channel_uses"]
+SECURITY_KEYS_R = ["reject_rate", "tamper_rate", "important_ok", "chunk_loss",
+                   "round_trips", "link_ber", "channel_uses"]
+
+
+def security_keys(secure_link) -> List[str]:
+    return SECURITY_KEYS_R if isinstance(secure_link, CifrarRLatentLink) else SECURITY_KEYS
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -525,17 +538,21 @@ def plot_combined(snr_list, results, out_dir, attack_name):
     _savefig(fig, out_dir / "combined_metrics.png")
 
 
-def plot_security_vs_snr(snr_list, results, out_dir, attack_name):
-    """Cifrar link: packet rejection and raw ciphertext BER vs SNR."""
+def plot_security_vs_snr(snr_list, results, out_dir, attack_name, cipher="cifrar"):
+    """Secure link: packet rejection and raw ciphertext BER vs SNR."""
     rej = [r["reject_rate"] for r in results]
     tam = [r["tamper_rate"] for r in results]
     ber = [r["link_ber"] if r["link_ber"] > 0 else np.nan for r in results]  # log axis
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
     ax1.plot(snr_list, rej, color=_C[1], **_S, label="Rejected packets")
-    ax1.plot(snr_list, tam, color=_C[0], **_S, linestyle="--", label="Integrity failures")
+    ax1.plot(snr_list, tam, color=_C[0], **_S, linestyle="--",
+             label="Integrity failures" if cipher == "cifrar" else "Attack / damage detected")
+    if "important_ok" in results[0]:
+        ax1.plot(snr_list, [r["important_ok"] for r in results], color=_C[2], **_S,
+                 label="Important bits intact")
     ax1.set(xlabel="SNR (dB)", ylabel="Fraction of images", ylim=(-0.05, 1.05),
-            title=f"Cifrar packet outcome  [attack: {attack_name}]")
+            title=f"{cipher} packet outcome  [attack: {attack_name}]")
     ax1.grid(True, linestyle="--", alpha=0.45)
     ax1.legend(fontsize=10)
 
@@ -602,6 +619,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rician_k",        type=float, default=1.0)
     p.add_argument("--null_ratio",      type=float, default=0.3)
     p.add_argument("--interleave_seed", type=int,   default=0)
+    p.add_argument("--burst_len",       type=int,   default=256,
+                   help="[bit_insertion] junk symbols per burst.")
+    p.add_argument("--burst_rate",      type=float, default=2.0,
+                   help="[bit_insertion] bursts per 10 000 symbols.")
+    p.add_argument("--delete_rate",     type=float, default=1.0,
+                   help="[bit_deletion] deleted symbols per 10 000 symbols.")
+    p.add_argument("--flip_rate",       type=float, default=1.0,
+                   help="[targeted_flip] flipped runs per 10 000 symbols.")
+    p.add_argument("--flip_run",        type=int,   default=5,
+                   help="[targeted_flip] symbols per flipped run.")
     # ── secure transmission (Cifrar) ─────────────────────────────────────────
     p.add_argument("--encrypt",      type=parse_bool, default=False,
                    help="Send the final latent through the Cifrar secure link.")
@@ -616,9 +643,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--replay_check", type=str, default="strict",
                    choices=list(REPLAY_MODES),
                    help="Sequence-number freshness check.")
+    # ── Cifrar-R (flood-resistant Cifrar) ────────────────────────────────────
+    p.add_argument("--cipher",       type=str, default="cifrar",
+                   choices=["cifrar", "cifrar_r", "cifrar_r_arq"],
+                   help="cifrar: original Cifrar. cifrar_r: flood-resistant Cifrar-R. "
+                        "cifrar_r_arq: Cifrar-R + handshake / importance-aware ARQ.")
+    p.add_argument("--fec",          type=str, default="repetition", choices=list(FEC_TYPES),
+                   help="[cifrar_r*] forward error correction under the cipher.")
+    p.add_argument("--fec_n",        type=int, default=5,
+                   help="[cifrar_r*] repetition factor (odd, >= 3).")
+    p.add_argument("--max_rounds",   type=int, default=6,
+                   help="[cifrar_r_arq] retry cap before the link is reported down.")
+    p.add_argument("--erase_factor", type=float, default=3.0,
+                   help="[cifrar_r*] symbols stronger than this x median amplitude, "
+                        "or exactly zero, are erasures. 0 disables.")
+    p.add_argument("--keep_unverified", type=parse_bool, default=True,
+                   help="[cifrar_r*] use in-sync chunks that failed the MAC as a "
+                        "flagged best guess (true) or erase them (false).")
     # ── misc ─────────────────────────────────────────────────────────────────
-    p.add_argument("--device",     type=str, default="cuda",
-                   help="Compute device: 'cuda' or 'cpu'.")
+    p.add_argument("--device",     type=str, default="auto",
+                   help="Compute device: cuda, mps, cpu, or auto (first available).")
     p.add_argument("--batch_size", type=int, default=1)
     p.add_argument("--seed",       type=int, default=42)
     return p
@@ -636,13 +680,18 @@ def main():
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    device = args.device if torch.cuda.is_available() else "cpu"
-    if device != args.device:
-        print(f"[info] '{args.device}' unavailable, falling back to '{device}'.")
+    available = {"cuda": torch.cuda.is_available(),
+                 "mps": torch.backends.mps.is_available(), "cpu": True}
+    if args.device == "auto":
+        device = next(d for d in ("cuda", "mps", "cpu") if available[d])
+    else:
+        device = args.device if available.get(args.device, False) else "cpu"
+        if device != args.device:
+            print(f"[info] '{args.device}' unavailable, falling back to '{device}'.")
 
     # ── output directory ──────────────────────────────────────────────────────
     ts      = time.strftime("%Y%m%d_%H%M%S")
-    run_name = args.attack + ("_cifrar" if args.encrypt else "")
+    run_name = args.attack + (f"_{args.cipher}" if args.encrypt else "")
     out_dir = Path(args.results_dir) / f"eval_{ts}_{run_name}"
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"\n[eval] Results will be saved to: {out_dir}\n")
@@ -686,17 +735,28 @@ def main():
     percept = lpips_module.LPIPS(net_type="vgg").to(device)
     p_norm  = PowerNormalize(t_pow=1.0).to(device)
     channel = AWGN_Channel(snr_db=snr_values[0]).to(device)
-    attack  = build_attack(args).to(device)
+    # Digital-link attacks (bit_insertion, bit_deletion, targeted_flip) do not
+    # touch the analog latent: NoAttack here, they only hit the secure link.
+    attack  = build_attack(args, for_link=False).to(device)
     log.info(f"Channel attack: {attack}")
 
-    # Cifrar link gets its own attack instance: stateful attacks (replay,
+    # The secure link gets its own attack instance: stateful attacks (replay,
     # interleave) are filled with analog latents during optimisation.
     secure_link, link_attack = None, None
     if args.encrypt:
-        secure_link = SecureLatentLink(
-            seed=args.cipher_seed, quant_bits=args.quant_bits,
-            on_tamper=args.on_tamper, replay_check=args.replay_check,
-        )
+        if args.cipher == "cifrar":
+            secure_link = SecureLatentLink(
+                seed=args.cipher_seed, quant_bits=args.quant_bits,
+                on_tamper=args.on_tamper, replay_check=args.replay_check,
+            )
+        else:
+            secure_link = CifrarRLatentLink(
+                seed=args.cipher_seed, quant_bits=args.quant_bits, scheme=args.cipher,
+                fec=args.fec, fec_n=args.fec_n, max_rounds=args.max_rounds,
+                erase_factor=args.erase_factor, keep_unverified=args.keep_unverified,
+            )
+            # the attacker also hits the reverse direction (handshake / ACKs)
+            secure_link.reverse_attack = build_attack(args).to(device)
         link_attack = build_attack(args).to(device)
         log.info(f"Secure link: {secure_link}")
 
@@ -734,13 +794,13 @@ def main():
             f"Eff.SE={metrics['effective_se']:.4f}"
         )
         if secure_link is not None:
-            log.info(f"  Cifrar: {secure_link.stats}")
+            log.info(f"  {args.cipher}: {secure_link.stats}")
 
     # ── save CSV ──────────────────────────────────────────────────────────────
     csv_path = out_dir / "metrics.csv"
     headers  = ["snr_db", "psnr", "ssim", "ber", "spectral_eff", "effective_se"]
     if args.encrypt:
-        headers += SECURITY_KEYS
+        headers += security_keys(secure_link)
     with open(csv_path, "w") as f:
         f.write(",".join(headers) + "\n")
         for r in all_results:
@@ -768,7 +828,7 @@ def main():
     plot_spectral_efficiency(snr_l, se_l, eff_l, out_dir, args.attack)
     plot_combined(snr_l, all_results,       out_dir, args.attack)
     if args.encrypt:
-        plot_security_vs_snr(snr_l, all_results, out_dir, args.attack)
+        plot_security_vs_snr(snr_l, all_results, out_dir, args.attack, args.cipher)
 
     # ── terminal summary table ────────────────────────────────────────────────
     col_w = [9, 10, 9, 11, 15, 12]
@@ -776,6 +836,9 @@ def main():
     if args.encrypt:
         col_w += [10, 11]
         hdr   += ["Rejected", "Link BER"]
+        if args.cipher != "cifrar":
+            col_w += [11]
+            hdr   += ["Important"]
     sep   = "+" + "+".join("-" * w for w in col_w) + "+"
     fmt   = lambda vals: "|" + "|".join(
         f"{str(v):^{w}}" for v, w in zip(vals, col_w)
@@ -795,6 +858,8 @@ def main():
         ]
         if args.encrypt:
             row += [f"{r['reject_rate']:.0%}", f"{r['link_ber']:.2e}"]
+            if args.cipher != "cifrar":
+                row += [f"{r['important_ok']:.0%}"]
         print(fmt(row))
     print(sep)
 
